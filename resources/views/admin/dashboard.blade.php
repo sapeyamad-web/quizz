@@ -63,6 +63,11 @@
                                     <div class="flex items-center gap-2">
                                         <a href="{{ route('admin.sessions.show', $session) }}" class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-700">Detail</a>
                                         <a href="{{ route('admin.sessions.results', $session) }}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100">Hasil</a>
+                                        <form method="POST" action="{{ route('admin.sessions.destroy', $session) }}" onsubmit="return confirm('Hapus sesi ini beserta semua soal, peserta, dan hasil ujian?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50">Hapus</button>
+                                        </form>
                                     </div>
                                 </td>
                             </tr>

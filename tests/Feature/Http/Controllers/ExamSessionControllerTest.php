@@ -13,6 +13,318 @@ class ExamSessionControllerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_admin_can_delete_a_session_and_its_related_data(): void
+    {
+        Storage::fake('public');
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Hapus',
+            'slug' => 'sesi-hapus',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $examSession->questions()->create([
+            'question_text' => 'Pertanyaan?',
+            'question_type' => 'multiple_choice',
+            'image_path' => 'question-images/sesi-hapus.png',
+            'points' => 1,
+            'sort_order' => 1,
+        ]);
+        $choice = $question->choices()->create([
+            'choice_text' => 'Pilihan A',
+            'is_correct' => true,
+            'sort_order' => 1,
+        ]);
+        $attempt = $examSession->attempts()->create([
+            'user_name' => 'Peserta',
+            'status' => 'submitted',
+            'score' => 1,
+        ]);
+        $answer = $attempt->answers()->create([
+            'question_id' => $question->id,
+            'selected_choice_ids' => [$choice->id],
+        ]);
+        Storage::disk('public')->put($question->image_path, 'image');
+
+        $response = $this->actingAs(User::factory()->create())
+            ->delete(route('admin.sessions.destroy', $examSession));
+
+        $response->assertRedirect(route('admin.dashboard'));
+        $response->assertSessionHas('success', 'Sesi ujian berhasil dihapus.');
+        $this->assertDatabaseMissing('exam_sessions', ['id' => $examSession->id]);
+        $this->assertDatabaseMissing('questions', ['id' => $question->id]);
+        $this->assertDatabaseMissing('choices', ['id' => $choice->id]);
+        $this->assertDatabaseMissing('exam_attempts', ['id' => $attempt->id]);
+        $this->assertDatabaseMissing('attempt_answers', ['id' => $answer->id]);
+        Storage::disk('public')->assertMissing($question->image_path);
+    }
+
+    public function test_admin_dashboard_shows_the_session_delete_action(): void
+    {
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Dashboard',
+            'slug' => 'sesi-dashboard',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('admin.dashboard'))
+            ->assertOk()
+            ->assertSee(route('admin.sessions.destroy', $examSession), false)
+            ->assertSee('Hapus sesi ini beserta semua soal, peserta, dan hasil ujian?');
+    }
+
+    public function test_admin_can_update_a_question_and_keep_existing_choice_references(): void
+    {
+        Storage::fake('public');
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Edit',
+            'slug' => 'sesi-edit',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $examSession->questions()->create([
+            'question_text' => 'Pertanyaan lama?',
+            'question_type' => 'multiple_choice',
+            'image_path' => 'question-images/lama.png',
+            'points' => 1,
+            'sort_order' => 1,
+        ]);
+        $correctChoice = $question->choices()->create([
+            'choice_text' => 'Jawaban lama',
+            'is_correct' => true,
+            'sort_order' => 1,
+        ]);
+        $otherChoice = $question->choices()->create([
+            'choice_text' => 'Pilihan lain',
+            'is_correct' => false,
+            'sort_order' => 2,
+        ]);
+        $attempt = $examSession->attempts()->create([
+            'user_name' => 'Peserta',
+            'status' => 'submitted',
+            'score' => 1,
+        ]);
+        $answer = $attempt->answers()->create([
+            'question_id' => $question->id,
+            'selected_choice_ids' => [$correctChoice->id],
+        ]);
+        Storage::disk('public')->put($question->image_path, 'old image');
+
+        $response = $this->actingAs(User::factory()->create())
+            ->from(route('admin.sessions.questions.edit', [$examSession, $question]))
+            ->patch(route('admin.sessions.questions.update', [$examSession, $question]), [
+                'question_text' => 'Pertanyaan baru?',
+                'question_type' => 'multiple_choice',
+                'points' => 5,
+                'choices' => [
+                    ['id' => $correctChoice->id, 'text' => 'Jawaban baru', 'is_correct' => '1'],
+                    ['id' => $otherChoice->id, 'text' => 'Pilihan lain', 'is_correct' => '0'],
+                ],
+                'image' => UploadedFile::fake()->image('baru.png'),
+            ]);
+
+        $response->assertRedirect(route('admin.sessions.show', $examSession));
+        $response->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('questions', [
+            'id' => $question->id,
+            'question_text' => 'Pertanyaan baru?',
+            'points' => 5,
+        ]);
+        $this->assertDatabaseHas('choices', [
+            'id' => $correctChoice->id,
+            'question_id' => $question->id,
+            'choice_text' => 'Jawaban baru',
+            'is_correct' => true,
+        ]);
+        $this->assertDatabaseHas('attempt_answers', [
+            'id' => $answer->id,
+            'question_id' => $question->id,
+        ]);
+        Storage::disk('public')->assertMissing('question-images/lama.png');
+        Storage::disk('public')->assertExists($question->fresh()->image_path);
+    }
+
+    public function test_admin_can_open_the_edit_form_for_a_question(): void
+    {
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Form Edit',
+            'slug' => 'sesi-form-edit',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $examSession->questions()->create([
+            'question_text' => 'Pertanyaan yang dapat diedit?',
+            'question_type' => 'essay',
+            'points' => 2,
+            'sort_order' => 1,
+        ]);
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('admin.sessions.questions.edit', [$examSession, $question]))
+            ->assertOk()
+            ->assertSee('Pertanyaan yang dapat diedit?')
+            ->assertSee(route('admin.sessions.questions.update', [$examSession, $question]), false);
+    }
+
+    public function test_session_detail_shows_edit_and_delete_actions_for_questions(): void
+    {
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Daftar Soal',
+            'slug' => 'sesi-daftar-soal',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $examSession->questions()->create([
+            'question_text' => 'Pertanyaan yang dikelola?',
+            'question_type' => 'essay',
+            'points' => 1,
+            'sort_order' => 1,
+        ]);
+
+        $this->actingAs(User::factory()->create())
+            ->get(route('admin.sessions.show', $examSession))
+            ->assertOk()
+            ->assertSee('Pertanyaan yang dikelola?')
+            ->assertSee(route('admin.sessions.questions.edit', [$examSession, $question]), false)
+            ->assertSee(route('admin.sessions.questions.destroy', [$examSession, $question]), false)
+            ->assertSee('Jawaban peserta untuk soal ini juga akan dihapus.');
+    }
+
+    public function test_invalid_multiple_choice_update_keeps_the_question_unchanged(): void
+    {
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Validasi Edit',
+            'slug' => 'sesi-validasi-edit',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $examSession->questions()->create([
+            'question_text' => 'Pertanyaan lama?',
+            'question_type' => 'multiple_choice',
+            'points' => 1,
+            'sort_order' => 1,
+        ]);
+
+        $this->actingAs(User::factory()->create())
+            ->from(route('admin.sessions.questions.edit', [$examSession, $question]))
+            ->patch(route('admin.sessions.questions.update', [$examSession, $question]), [
+                'question_text' => 'Pertanyaan baru?',
+                'question_type' => 'multiple_choice',
+                'choices' => [],
+            ])
+            ->assertRedirect(route('admin.sessions.questions.edit', [$examSession, $question]))
+            ->assertSessionHasErrors('choices');
+
+        $this->assertDatabaseHas('questions', [
+            'id' => $question->id,
+            'question_text' => 'Pertanyaan lama?',
+            'points' => 1,
+        ]);
+    }
+
+    public function test_admin_can_delete_a_question_and_its_answers(): void
+    {
+        Storage::fake('public');
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Hapus Soal',
+            'slug' => 'sesi-hapus-soal',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $examSession->questions()->create([
+            'question_text' => 'Pertanyaan?',
+            'question_type' => 'multiple_choice',
+            'image_path' => 'question-images/soal-hapus.png',
+            'points' => 1,
+            'sort_order' => 1,
+        ]);
+        $choice = $question->choices()->create([
+            'choice_text' => 'Pilihan A',
+            'is_correct' => true,
+            'sort_order' => 1,
+        ]);
+        $question->choices()->create([
+            'choice_text' => 'Pilihan B',
+            'is_correct' => false,
+            'sort_order' => 2,
+        ]);
+        $attempt = $examSession->attempts()->create([
+            'user_name' => 'Peserta',
+            'status' => 'submitted',
+            'score' => 0,
+        ]);
+        $answer = $attempt->answers()->create([
+            'question_id' => $question->id,
+            'selected_choice_ids' => [$choice->id],
+        ]);
+        Storage::disk('public')->put($question->image_path, 'image');
+
+        $response = $this->actingAs(User::factory()->create())
+            ->delete(route('admin.sessions.questions.destroy', [$examSession, $question]));
+
+        $response->assertRedirect(route('admin.sessions.show', $examSession));
+        $response->assertSessionHas('success', 'Soal berhasil dihapus.');
+        $this->assertDatabaseMissing('questions', ['id' => $question->id]);
+        $this->assertDatabaseMissing('choices', ['question_id' => $question->id]);
+        $this->assertDatabaseMissing('attempt_answers', ['id' => $answer->id]);
+        $this->assertDatabaseHas('exam_attempts', ['id' => $attempt->id]);
+        Storage::disk('public')->assertMissing($question->image_path);
+    }
+
+    public function test_admin_cannot_delete_a_question_from_another_session(): void
+    {
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Utama',
+            'slug' => 'sesi-utama',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $otherSession = ExamSession::create([
+            'title' => 'Sesi Lain',
+            'slug' => 'sesi-lain',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+        $question = $otherSession->questions()->create([
+            'question_text' => 'Pertanyaan?',
+            'question_type' => 'essay',
+            'points' => 1,
+            'sort_order' => 1,
+        ]);
+
+        $this->actingAs(User::factory()->create())
+            ->delete(route('admin.sessions.questions.destroy', [$examSession, $question]))
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('questions', ['id' => $question->id]);
+    }
+
+    public function test_guest_cannot_delete_a_session(): void
+    {
+        $examSession = ExamSession::create([
+            'title' => 'Sesi Privat',
+            'slug' => 'sesi-privat',
+            'duration_minutes' => 30,
+            'tab_switch_limit' => 3,
+            'status' => 'published',
+        ]);
+
+        $this->delete(route('admin.sessions.destroy', $examSession))
+            ->assertRedirect(route('login'));
+
+        $this->assertDatabaseHas('exam_sessions', ['id' => $examSession->id]);
+    }
+
     public function test_results_list_shows_a_delete_action_for_each_participant(): void
     {
         $examSession = ExamSession::create([

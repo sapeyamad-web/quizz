@@ -4,9 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\ExamAttempt;
 use App\Models\ExamSession;
+use App\Models\Question;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use RuntimeException;
 
 class ExamSessionController extends Controller
 {
@@ -51,6 +57,20 @@ class ExamSessionController extends Controller
         ]);
 
         return redirect()->route('admin.sessions.show', $session)->with('success', 'Sesi ujian berhasil dibuat.');
+    }
+
+    public function destroySession(ExamSession $examSession): RedirectResponse
+    {
+        $imagePaths = $examSession->questions()
+            ->whereNotNull('image_path')
+            ->pluck('image_path')
+            ->unique()
+            ->all();
+
+        $this->deleteQuestionImages($imagePaths);
+        $examSession->delete();
+
+        return redirect()->route('admin.dashboard')->with('success', 'Sesi ujian berhasil dihapus.');
     }
 
     public function publicShow(ExamSession $examSession)
@@ -243,6 +263,114 @@ class ExamSessionController extends Controller
         $message = $questionType === 'essay' ? 'Soal esai berhasil ditambahkan.' : 'Soal berhasil ditambahkan.';
 
         return back()->with('success', $message);
+    }
+
+    public function editQuestion(ExamSession $examSession, Question $question): View
+    {
+        $question = $examSession->questions()->with('choices')->findOrFail($question->id);
+
+        return view('admin.session.questions.edit', compact('examSession', 'question'));
+    }
+
+    public function updateQuestion(Request $request, ExamSession $examSession, Question $question): RedirectResponse
+    {
+        $question = $examSession->questions()->findOrFail($question->id);
+
+        $validated = $request->validate([
+            'question_text' => ['required', 'string'],
+            'question_type' => ['required', 'in:multiple_choice,essay'],
+            'image' => ['nullable', 'image', 'max:2048'],
+            'remove_image' => ['nullable', 'boolean'],
+            'choices' => ['nullable', 'array'],
+            'choices.*.id' => [
+                'nullable',
+                'integer',
+                'distinct',
+                Rule::exists('choices', 'id')->where('question_id', $question->id),
+            ],
+            'choices.*.text' => ['nullable', 'string', 'max:255'],
+            'choices.*.is_correct' => ['nullable', 'boolean'],
+            'points' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        if ($validated['question_type'] === 'multiple_choice') {
+            $request->validate([
+                'choices' => ['required', 'array', 'min:2'],
+                'choices.*.text' => ['required', 'string', 'max:255'],
+            ]);
+        }
+
+        $oldImagePath = $question->image_path;
+        $imagePath = $oldImagePath;
+
+        if ($request->hasFile('image')) {
+            $imagePath = $request->file('image')->store('question-images', 'public');
+
+            if ($imagePath === false) {
+                throw new RuntimeException('Gambar soal baru gagal disimpan.');
+            }
+        } elseif ($request->boolean('remove_image')) {
+            $imagePath = null;
+        }
+
+        DB::transaction(function () use ($question, $validated, $imagePath): void {
+            $question->update([
+                'question_text' => $validated['question_text'],
+                'question_type' => $validated['question_type'],
+                'points' => $validated['points'] ?? $question->points,
+                'image_path' => $imagePath,
+            ]);
+
+            if ($validated['question_type'] !== 'multiple_choice') {
+                return;
+            }
+
+            foreach ($validated['choices'] as $index => $choiceData) {
+                $attributes = [
+                    'choice_text' => $choiceData['text'],
+                    'is_correct' => (bool) ($choiceData['is_correct'] ?? false),
+                    'sort_order' => $index + 1,
+                ];
+
+                if (isset($choiceData['id'])) {
+                    $question->choices()->findOrFail($choiceData['id'])->update($attributes);
+
+                    continue;
+                }
+
+                $question->choices()->create($attributes);
+            }
+        });
+
+        if ($oldImagePath !== null && $oldImagePath !== $imagePath) {
+            $this->deleteQuestionImages([$oldImagePath]);
+        }
+
+        return redirect()
+            ->route('admin.sessions.show', $examSession)
+            ->with('success', 'Soal berhasil diperbarui.');
+    }
+
+    public function destroyQuestion(ExamSession $examSession, Question $question): RedirectResponse
+    {
+        $question = $examSession->questions()->findOrFail($question->id);
+
+        $this->deleteQuestionImages(array_filter([$question->image_path]));
+        $question->delete();
+
+        return redirect()
+            ->route('admin.sessions.show', $examSession)
+            ->with('success', 'Soal berhasil dihapus.');
+    }
+
+    /**
+     * @param  array<int, string>  $imagePaths
+     */
+    private function deleteQuestionImages(array $imagePaths): void
+    {
+        if ($imagePaths !== [] && ! Storage::disk('public')->delete($imagePaths)) {
+            throw new RuntimeException('Gambar soal gagal dihapus.');
+        }
     }
 
     public function live(ExamSession $examSession)

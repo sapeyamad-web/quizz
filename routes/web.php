@@ -21,11 +21,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/dashboard', [ExamSessionController::class, 'dashboard'])->name('admin.dashboard');
         Route::get('/sessions/create', [ExamSessionController::class, 'create'])->name('admin.sessions.create');
         Route::post('/sessions', [ExamSessionController::class, 'store'])->name('admin.sessions.store');
+        Route::delete('/sessions/{examSession}', [ExamSessionController::class, 'destroySession'])->name('admin.sessions.destroy');
         Route::get('/sessions/{examSession}', [ExamSessionController::class, 'show'])->name('admin.sessions.show');
         Route::get('/sessions/{examSession}/results', [ExamSessionController::class, 'results'])->name('admin.sessions.results');
         Route::get('/sessions/{examSession}/results/export', [ExamSessionController::class, 'exportResults'])->name('admin.sessions.results.export');
         Route::delete('/sessions/{examSession}/attempts/{examAttempt}', [ExamSessionController::class, 'destroyAttempt'])->name('admin.sessions.attempts.destroy');
         Route::post('/sessions/{examSession}/questions', [ExamSessionController::class, 'storeQuestion'])->name('admin.sessions.questions.store');
+        Route::get('/sessions/{examSession}/questions/{question}/edit', [ExamSessionController::class, 'editQuestion'])->scopeBindings()->name('admin.sessions.questions.edit');
+        Route::patch('/sessions/{examSession}/questions/{question}', [ExamSessionController::class, 'updateQuestion'])->scopeBindings()->name('admin.sessions.questions.update');
+        Route::delete('/sessions/{examSession}/questions/{question}', [ExamSessionController::class, 'destroyQuestion'])->scopeBindings()->name('admin.sessions.questions.destroy');
         Route::get('/sessions/{examSession}/live', [ExamSessionController::class, 'live'])->name('admin.sessions.live');
     });
 });

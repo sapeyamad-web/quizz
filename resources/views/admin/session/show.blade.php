@@ -80,6 +80,43 @@
                         </div>
                     </form>
                 </div>
+
+                <div class="mt-8 border-t border-slate-200 pt-6">
+                    <h4 class="mb-4 text-lg font-bold text-slate-900">Daftar soal</h4>
+
+                    <div class="space-y-4">
+                        @forelse ($examSession->questions as $index => $question)
+                            <article class="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                                <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                                    <div class="min-w-0">
+                                        <p class="text-xs font-semibold uppercase tracking-wide text-indigo-600">Soal {{ $index + 1 }} · {{ $question->question_type === 'essay' ? 'Esai' : 'Pilihan ganda' }} · {{ $question->points }} poin</p>
+                                        <p class="mt-2 whitespace-pre-wrap font-medium text-slate-900">{{ $question->question_text }}</p>
+                                        @if ($question->image_path)
+                                            <img src="{{ Storage::disk('public')->url($question->image_path) }}" alt="Gambar soal {{ $index + 1 }}" class="mt-3 max-h-40 rounded-xl object-contain">
+                                        @endif
+                                        @if ($question->question_type === 'multiple_choice')
+                                            <ul class="mt-3 space-y-1 text-sm text-slate-600">
+                                                @foreach ($question->choices as $choice)
+                                                    <li>{{ $choice->is_correct ? '✓ ' : '' }}{{ $choice->choice_text }}</li>
+                                                @endforeach
+                                            </ul>
+                                        @endif
+                                    </div>
+                                    <div class="flex shrink-0 items-center gap-2">
+                                        <a href="{{ route('admin.sessions.questions.edit', [$examSession, $question]) }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100">Edit</a>
+                                        <form method="POST" action="{{ route('admin.sessions.questions.destroy', [$examSession, $question]) }}" onsubmit="return confirm('Hapus soal ini? Jawaban peserta untuk soal ini juga akan dihapus.')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50">Hapus</button>
+                                        </form>
+                                    </div>
+                                </div>
+                            </article>
+                        @empty
+                            <p class="rounded-2xl border border-dashed border-slate-300 p-5 text-sm text-slate-500">Belum ada soal di sesi ini.</p>
+                        @endforelse
+                    </div>
+                </div>
             </div>
 
             <div class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
